@@ -1,0 +1,31 @@
+name: Deploy to Server
+
+on:
+  push:
+    branches: [ main ]  # 當 push 到 main 分支時觸發
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Deploy using SSH
+      uses: appleboy/ssh-action@master
+      with:
+        host: ${{ secrets.HOST }}
+        username: ${{ secrets.USERNAME }}
+        key: ${{ secrets.KEY }}
+        port: 22
+        script: |
+          # 1. 進入專案資料夾 (請修改成你伺服器上的實際路徑)
+          cd /home/${{ secrets.USERNAME }}/mayohr-attendance-bot
+          
+          # 2. 拉取最新程式碼
+          git pull origin main
+          
+          # 3. 安裝新套件 (如果有新增的話)
+          npm install
+          
+          # 4. 重啟 PM2 讓新程式碼生效
+          npm run restart
+          
+          echo "🚀 Deployment Complete!"
