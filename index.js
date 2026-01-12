@@ -1,43 +1,29 @@
-// 1. 引入 dotenv 設定 (這行一定要在最上面)
 require('dotenv').config();
-
 const puppeteer = require('puppeteer');
 const axios = require('axios');
+const cron = require('node-cron'); // 引入定時任務套件
 
-// ================= 設定區域 (改從環境變數讀取) =================
-
-// Telegram 設定
+// ================= 設定區域 =================
 const TG_TOKEN = process.env.TG_TOKEN;
 const TG_CHAT_ID = process.env.TG_CHAT_ID;
+const LINE_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+const LINE_USER_ID = process.env.LINE_USER_ID;
 
-// MayoHR 帳號設定
 const USERNAME = process.env.MAYO_USERNAME;
 const PASSWORD = process.env.MAYO_PASSWORD;
 
 const LOGIN_URL = 'https://auth.mayohr.com/HRM/Account/Login';
 const RECORDS_URL = 'https://apolloxe.mayohr.com/ta/personal/checkin/checkinrecords/workrecords';
 
-// 檢查變數是否讀取成功 (避免忘記設 .env)
-if (!TG_TOKEN || !USERNAME || !PASSWORD) {
-    console.error('❌ 錯誤：找不到環境變數。請確認 .env 檔案已建立並填寫。');
+// 檢查必要變數
+if (!USERNAME || !PASSWORD) {
+    console.error('❌ 錯誤：請確認 .env 內的帳號密碼已設定');
     process.exit(1);
 }
 
 // ================= 輔助函式 =================
 
-async function sendTelegramMessage(message) {
-    const url = `https://api.telegram.org/bot${TG_TOKEN}/sendMessage`;
-    try {
-        await axios.post(url, {
-            chat_id: TG_CHAT_ID,
-            text: message
-        });
-        console.log('✅ Telegram 通知已發送！');
-    } catch (error) {
-        console.error('❌ 發送 Telegram 失敗:', error.message);
-    }
-}
-
+// 取得今天日期字串 (YYYY/MM/DD)
 function getTodayDateString() {
     const now = new Date();
     const year = now.getFullYear();
@@ -46,83 +32,122 @@ function getTodayDateString() {
     return `${year}/${month}/${day}`;
 }
 
-// ================= 主程式 =================
+// 發送 Telegram
+async function sendTelegramMessage(message) {
+    if (!TG_TOKEN || !TG_CHAT_ID) return;
+    try {
+        await axios.post(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+            chat_id: TG_CHAT_ID,
+            text: message
+        });
+        console.log('✅ Telegram 通知已發送');
+    } catch (error) {
+        console.error('❌ Telegram 發送失敗:', error.message);
+    }
+}
 
-(async () => {
+// 發送 Line
+async function sendLineMessage(message) {
+    if (!LINE_TOKEN || !LINE_USER_ID) return;
+    try {
+        await axios.post('https://api.line.me/v2/bot/message/broadcast', {
+            to: LINE_USER_ID,
+            messages: [{ type: 'text', text: message }]
+        }, {
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${LINE_TOKEN}`
+            }
+        });
+        console.log('✅ Line 通知已發送');
+    } catch (error) {
+        console.error('❌ Line 發送失敗:', error.response ? error.response.data : error.message);
+    }
+}
+
+// 整合發送 (同時發送 TG 和 Line)
+async function notifyAll(message) {
+    await sendTelegramMessage(message);
+    await sendLineMessage(message);
+}
+
+// ================= 核心邏輯 =================
+
+async function runCheckTask() {
+    console.log(`⏰ 開始執行排程任務: ${new Date().toLocaleString()}`);
+    
+    // 注意：在伺服器上執行時，通常建議用 headless: true
     const browser = await puppeteer.launch({ 
-        headless: false, 
-        defaultViewport: null,
-        args: ['--start-maximized'] 
+        headless: true,  // true 背景執行
+        args: ['--no-sandbox', '--disable-setuid-sandbox'] // 伺服器環境通常需要這些參數
     });
 
     const page = await browser.newPage();
 
     try {
-        // --- 1. 登入步驟 ---
-        console.log('🌐 前往登入頁面...');
+        // 1. 登入
         await page.goto(LOGIN_URL, { waitUntil: 'networkidle2' });
-
-        console.log('🔑 輸入帳密...');
         await page.waitForSelector('input[name="userName"]');
         await page.type('input[name="userName"]', USERNAME);
         await page.type('input[name="password"]', PASSWORD);
-        
-        console.log('👆 點擊登入...');
         await page.click('.submit-btn');
-        
         await page.waitForNavigation({ waitUntil: 'networkidle2' });
-        console.log('✅ 登入成功');
 
-        // --- 2. 導向打卡紀錄頁面 ---
-        console.log('🌐 正在前往打卡紀錄頁面...');
+        // 2. 查紀錄
         await page.goto(RECORDS_URL, { waitUntil: 'networkidle2' });
+        
+        // 等待表格載入，若沒載入也不要直接報錯，可能只是沒資料
+        await page.waitForSelector('table tbody tr', { timeout: 10000 }).catch(() => {});
 
-        await page.waitForSelector('table tbody tr', { timeout: 10000 }).catch(() => {
-            console.log('⚠️ 找不到表格，可能是載入慢或今天還沒資料');
-        });
-
-        // --- 3. 解析表格資料 ---
         const todayStr = getTodayDateString();
-        console.log(`📅 正在尋找今天的紀錄: ${todayStr}`);
-
+        
         const status = await page.evaluate((targetDate) => {
             const rows = document.querySelectorAll('table tbody tr');
-            
             for (let row of rows) {
                 const cells = row.querySelectorAll('td');
                 if (cells.length >= 2) {
-                    const dateText = cells[0].innerText.trim();
-                    const checkInText = cells[1].innerText.trim();
-
-                    if (dateText === targetDate) {
-                        if (checkInText && checkInText.length > 0) {
-                            return { found: true, clockedIn: true, details: checkInText };
-                        } else {
-                            return { found: true, clockedIn: false };
-                        }
+                    if (cells[0].innerText.trim() === targetDate) {
+                        const checkInText = cells[1].innerText.trim();
+                        return { 
+                            found: true, 
+                            clockedIn: checkInText && checkInText.length > 0, 
+                            details: checkInText 
+                        };
                     }
                 }
             }
             return { found: false, clockedIn: false };
-
         }, todayStr);
 
-        // --- 4. 判斷與通知 ---
-        console.log('🔍 檢查結果:', status);
-
+        // 3. 判斷
         if (status.clockedIn) {
-            console.log(`✅ 您已打卡！(${status.details})`);
+            console.log(`✅ [${todayStr}] 已打卡 (${status.details})，無需通知。`);
+            await notifyAll(`✅ 提醒：MayoHR 顯示您今日 (${todayStr}) 完成上班打卡！`);
         } else {
-            console.log('⚠️ 尚未打卡！');
-            let msg = `⚠️ 提醒：系統中找不到您今日 (${todayStr}) 的上班打卡紀錄！\n請盡快檢查：${RECORDS_URL}`;
-            await sendTelegramMessage(msg);
+            console.log(`⚠️ [${todayStr}] 尚未打卡！`);
+            await notifyAll(`⚠️ 提醒：MayoHR 顯示您今日 (${todayStr}) 尚未完成上班打卡！\n請前往：${RECORDS_URL}`);
         }
 
     } catch (error) {
-        console.error('❌ 發生錯誤:', error);
-        await sendTelegramMessage(`❌ 打卡檢查機器人發生錯誤：${error.message}`);
+        console.error('❌ 執行錯誤:', error);
+        await notifyAll(`❌ 打卡檢查程式發生錯誤：${error.message}`);
     } finally {
-        console.log('👋 程式結束，關閉瀏覽器');
         await browser.close();
+        console.log('💤 任務結束，等待下次排程...');
     }
-})();
+}
+
+// ================= 排程設定 =================
+
+console.log('🚀 打卡機器人已啟動，正在背景等待排程 (每天 08:30)...');
+
+// Cron 語法：秒(選填) 分 時 日 月 星期
+// '30 8 * * *' 代表：每天 8 點 30 分 執行
+cron.schedule('30 8 * * *', () => {
+    runCheckTask();
+}, {
+    timezone: "Asia/Taipei" // 設定時區非常重要
+});
+
+// 如果你想現在立刻測試一次，可以把下面這行取消註解：
+runCheckTask();

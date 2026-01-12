@@ -1,10 +1,18 @@
 {
   "name": "mayohr-attendance-bot",
   "version": "1.0.0",
-  "description": "",
+  "description": "自動檢查 MayoHR 打卡狀態",
   "main": "index.js",
+  "private": true,
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "pm2 start ecosystem.config.js",
+    "stop": "pm2 stop ecosystem.config.js",
+    "restart": "pm2 restart ecosystem.config.js",
+    "reload": "pm2 reload ecosystem.config.js",
+    "delete": "pm2 delete ecosystem.config.js",
+    "status": "pm2 list",
+    "logs": "pm2 logs mayohr-bot",
+    "flush": "pm2 flush"
   },
   "keywords": [],
   "author": "",
@@ -12,6 +20,8 @@
   "dependencies": {
     "axios": "^1.13.2",
     "dotenv": "^17.2.3",
+    "node-cron": "^4.2.1",
+    "pm2": "^6.0.14",
     "puppeteer": "^24.34.0"
   }
 }
