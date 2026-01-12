@@ -15,6 +15,9 @@ const PASSWORD = process.env.MAYO_PASSWORD;
 const LOGIN_URL = 'https://auth.mayohr.com/HRM/Account/Login';
 const RECORDS_URL = 'https://apolloxe.mayohr.com/ta/personal/checkin/checkinrecords/workrecords';
 
+const MAX_RETRIES = 5;         // 若未打卡，最多再檢查 5 次
+const RETRY_DELAY_MIN = 10;    // 每次間隔 10 分鐘
+
 // 檢查必要變數
 if (!USERNAME || !PASSWORD) {
     console.error('❌ 錯誤：請確認 .env 內的帳號密碼已設定');
@@ -73,8 +76,8 @@ async function notifyAll(message) {
 
 // ================= 核心邏輯 =================
 
-async function runCheckTask() {
-    console.log(`⏰ 開始執行排程任務: ${new Date().toLocaleString()}`);
+async function runCheckTask(currentRetry = 0) {
+    console.log(`⏰ ${new Date().toLocaleString()} 開始執行排程任務... (重試次數: ${currentRetry}/${MAX_RETRIES})`);
     
     // 注意：在伺服器上執行時，通常建議用 headless: true
     const browser = await puppeteer.launch({ 
@@ -83,6 +86,7 @@ async function runCheckTask() {
     });
 
     const page = await browser.newPage();
+    let isClockedIn = false;
 
     try {
         // 1. 登入
@@ -119,13 +123,35 @@ async function runCheckTask() {
             return { found: false, clockedIn: false };
         }, todayStr);
 
+        isClockedIn = status.clockedIn;
+
         // 3. 判斷
-        if (status.clockedIn) {
+        if (isClockedIn) {
             console.log(`✅ [${todayStr}] 已打卡 (${status.details})，無需通知。`);
             await notifyAll(`✅ 提醒：MayoHR 顯示您今日 (${todayStr}) 完成上班打卡！`);
+            if (currentRetry > 0) {
+                await notifyAll(`✅ 終於！檢測到您已完成打卡。\n解除警報。`);
+            }
         } else {
             console.log(`⚠️ [${todayStr}] 尚未打卡！`);
-            await notifyAll(`⚠️ 提醒：MayoHR 顯示您今日 (${todayStr}) 尚未完成上班打卡！\n請前往：${RECORDS_URL}`);
+
+            if (currentRetry < MAX_RETRIES) {
+                const nextTryTime = new Date(Date.now() + RETRY_DELAY_MIN * 60000).toLocaleTimeString();
+                
+                let msg = `⚠️ 警告：系統顯示您尚未打卡！(第 ${currentRetry + 1} 次提醒)\n`;
+                msg += `將在 ${RETRY_DELAY_MIN} 分鐘後 (${nextTryTime}) 再次檢查。`;
+
+                await notifyAll(msg);
+                
+                console.log(`⏳ 將在 ${RETRY_DELAY_MIN} 分鐘後進行第 ${currentRetry + 1} 次重試...`);
+                // 設定計時器，時間到後「遞迴」呼叫自己，並將次數 +1
+                setTimeout(() => {
+                    runCheckTask(currentRetry + 1);
+                }, RETRY_DELAY_MIN * 60 * 1000);
+            } else {
+                console.log('❌ 重試次數已達上限，停止檢查。');
+                await notifyAll(`❌ 嚴重警告：已連續通知 ${MAX_RETRIES} 次但您仍未打卡。\n系統將停止提醒，請自求多福！`);
+            }
         }
 
     } catch (error) {
@@ -144,10 +170,10 @@ console.log('🚀 打卡機器人已啟動，正在背景等待排程 (每天 08
 // Cron 語法：秒(選填) 分 時 日 月 星期
 // '30 8 * * *' 代表：每天 8 點 30 分 執行
 cron.schedule('30 8 * * *', () => {
-    runCheckTask();
+    runCheckTask(0);
 }, {
     timezone: "Asia/Taipei" // 設定時區非常重要
 });
 
 // 如果你想現在立刻測試一次，可以把下面這行取消註解：
-runCheckTask();
+runCheckTask(0);
