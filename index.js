@@ -1,18 +1,20 @@
 require('dotenv').config();
+const { getTodayDateString, randomSleep, notifyAll } = require('./utils');
 // const puppeteer = require('puppeteer');
 const puppeteer = require('puppeteer-extra');
 const StealthPlugin = require('puppeteer-extra-plugin-stealth');
 const axios = require('axios');
-const cron = require('node-cron'); // 引入定時任務套件
+const cron = require('node-cron');
 
 // 啟用插件 (這會自動隱藏 navigator.webdriver 等特徵)
 puppeteer.use(StealthPlugin());
 
-// ================= 設定區域 =================
-const TG_TOKEN = process.env.TG_TOKEN;
-const TG_CHAT_ID = process.env.TG_CHAT_ID;
-const LINE_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-const LINE_USER_ID = process.env.LINE_USER_ID;
+const notifyConfig = {
+    tgToken: process.env.TG_TOKEN,
+    tgChatId: process.env.TG_CHAT_ID,
+    lineToken: process.env.LINE_CHANNEL_ACCESS_TOKEN,
+    lineUserId: process.env.LINE_USER_ID
+};
 
 const USERNAME = process.env.MAYO_USERNAME;
 const PASSWORD = process.env.MAYO_PASSWORD;
@@ -29,65 +31,11 @@ if (!USERNAME || !PASSWORD) {
     process.exit(1);
 }
 
-// 產生一個隨機延遲時間 (min ~ max 毫秒)
-const randomSleep = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
-
-// ================= 輔助函式 =================
-
-// 取得今天日期字串 (YYYY/MM/DD)
-function getTodayDateString() {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const day = String(now.getDate()).padStart(2, '0');
-    return `${year}/${month}/${day}`;
-}
-
-// 發送 Telegram
-async function sendTelegramMessage(message) {
-    if (!TG_TOKEN || !TG_CHAT_ID) return;
-    try {
-        await axios.post(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
-            chat_id: TG_CHAT_ID,
-            text: message
-        });
-        console.log('✅ Telegram 通知已發送');
-    } catch (error) {
-        console.error('❌ Telegram 發送失敗:', error.message);
-    }
-}
-
-// 發送 Line
-async function sendLineMessage(message) {
-    if (!LINE_TOKEN || !LINE_USER_ID) return;
-    try {
-        await axios.post('https://api.line.me/v2/bot/message/broadcast', {
-            to: LINE_USER_ID,
-            messages: [{ type: 'text', text: message }]
-        }, {
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${LINE_TOKEN}`
-            }
-        });
-        console.log('✅ Line 通知已發送');
-    } catch (error) {
-        console.error('❌ Line 發送失敗:', error.response ? error.response.data : error.message);
-    }
-}
-
-// 整合發送 (同時發送 TG 和 Line)
-async function notifyAll(message) {
-    await sendTelegramMessage(message);
-    await sendLineMessage(message);
-}
-
 // ================= 核心邏輯 =================
 
 async function runCheckTask(currentRetry = 0) {
     console.log(`⏰ ${new Date().toLocaleString()} 開始執行排程任務... (重試次數: ${currentRetry}/${MAX_RETRIES})`);
     
-    // 注意：在伺服器上執行時，通常建議用 headless: true
     const browser = await puppeteer.launch({ 
         headless: 'new',
         args: [
@@ -154,9 +102,9 @@ async function runCheckTask(currentRetry = 0) {
         // 3. 判斷
         if (isClockedIn) {
             console.log(`✅ [${todayStr}] 已打卡 (${status.details})，無需通知。`);
-            await notifyAll(`✅ 提醒：MayoHR 顯示您今日 (${todayStr}) 完成上班打卡！`);
+            await notifyAll(`✅ 提醒：MayoHR 顯示您今日 (${todayStr}) 完成上班打卡！`, notifyConfig);
             if (currentRetry > 0) {
-                await notifyAll(`✅ 終於！檢測到您已完成打卡。\n解除警報。`);
+                await notifyAll(`✅ 終於！檢測到您已完成打卡。\n解除警報。`, notifyConfig);
             }
         } else {
             console.log(`⚠️ [${todayStr}] 尚未打卡！`);
@@ -167,7 +115,7 @@ async function runCheckTask(currentRetry = 0) {
                 let msg = `⚠️ 警告：系統顯示您尚未打卡！(第 ${currentRetry + 1} 次提醒)\n`;
                 msg += `將在 ${RETRY_DELAY_MIN} 分鐘後 (${nextTryTime}) 再次檢查。`;
 
-                await notifyAll(msg);
+                await notifyAll(msg, notifyConfig);
                 
                 console.log(`⏳ 將在 ${RETRY_DELAY_MIN} 分鐘後進行第 ${currentRetry + 1} 次重試...`);
                 // 設定計時器，時間到後「遞迴」呼叫自己，並將次數 +1
@@ -176,13 +124,13 @@ async function runCheckTask(currentRetry = 0) {
                 }, RETRY_DELAY_MIN * 60 * 1000);
             } else {
                 console.log('❌ 重試次數已達上限，停止檢查。');
-                await notifyAll(`❌ 嚴重警告：已連續通知 ${MAX_RETRIES} 次但您仍未打卡。\n系統將停止提醒，請自求多福！`);
+                await notifyAll(`❌ 嚴重警告：已連續通知 ${MAX_RETRIES} 次但您仍未打卡。\n系統將停止提醒，請自求多福！`, notifyConfig);
             }
         }
 
     } catch (error) {
         console.error('❌ 執行錯誤:', error);
-        await notifyAll(`❌ 打卡檢查程式發生錯誤：${error.message}`);
+        await notifyAll(`❌ 打卡檢查程式發生錯誤：${error.message}`, notifyConfig);
     } finally {
         await browser.close();
         console.log('💤 任務結束，等待下次排程...');

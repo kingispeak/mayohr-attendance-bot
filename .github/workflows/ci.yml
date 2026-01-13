@@ -1,0 +1,33 @@
+name: Node.js CI
+
+# 觸發條件：當 Push 到 main 分支，或是發起 Pull Request 時
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        node-version: [18.x] # 指定 Node.js 版本
+
+    steps:
+    - name: Checkout code (拉取程式碼)
+      uses: actions/checkout@v4
+
+    - name: Use Node.js ${{ matrix.node-version }}
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ matrix.node-version }}
+        cache: 'npm'
+
+    - name: Install dependencies (安裝套件)
+      # npm ci 是專為 CI 環境設計的安裝指令，比 npm install 更快更乾淨
+      run: npm ci
+
+    - name: Run Unit Tests (執行單元測試)
+      run: npm test

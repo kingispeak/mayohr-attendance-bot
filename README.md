@@ -1,5 +1,7 @@
 # MayoHR 自動打卡檢查機器人 (MayoHR Attendance Bot)
 
+[![Node.js CI](https://github.com/kingispeak/mayohr-attendance-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/kingispeak/mayohr-attendance-bot/actions/workflows/ci.yml)
+
 這是一個基於 Node.js 開發的自動化工具，專為使用 **MayoHR (Apollo)** 人資系統的公司員工設計。
 
 本程式模擬真人瀏覽行為，並具備隱身模式以防止被系統偵測為自動化機器人，每日定時自動登入 MayoHR 系統，檢查當日的打卡紀錄。如果發現尚未打卡，將會重新檢查打卡狀態，自動透過 **Telegram** 或 **Line** 持續發送通知提醒，避免忘記打卡造成的困擾。
@@ -131,6 +133,16 @@ mayohr-attendance-bot/
 * **PM2**: Node.js 進程管理 (Process Manager)
 * **Axios**: 發送 HTTP 請求 (Line/Telegram API)
 * **Dotenv**: 環境變數管理
+
+## 🧪 自動化測試
+
+本專案使用 **Jest** 進行單元測試，確保日期處理邏輯與通知發送功能正常運作。
+
+### 執行測試
+在本地端執行以下指令，即可檢查程式邏輯是否正確：
+```bash
+npm test
+```
 
 ## 免責聲明
 本工具僅供個人輔助使用，請確保您的使用行為符合貴公司的資訊安全政策與工作規範。開發者不對因使用本工具而產生的任何打卡異常或帳號問題負責
